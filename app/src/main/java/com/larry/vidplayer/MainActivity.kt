@@ -10,6 +10,10 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import android.content.Intent
 import android.media.AudioManager
 import android.net.Uri
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import android.provider.MediaStore
 import android.os.Bundle
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
@@ -31,6 +35,7 @@ import kotlin.math.roundToInt
 private const val PICK_VIDEO = 1
 private const val PICK_SUBS = 2
 private const val PICK_FOLDER = 3
+private const val ASK_VIDEOS = 4
 
 @SuppressLint("UnsafeOptInUsageError")
 class MainActivity : Activity() {
@@ -90,7 +95,11 @@ class MainActivity : Activity() {
         val uri = data?.data ?: return
         if (result != RESULT_OK) return
         when (request) {
-            PICK_VIDEO -> open(uri)
+            PICK_VIDEO -> {
+                runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                queue = emptyList()
+                open(uri)
+            }
             PICK_FOLDER -> {
                 runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
                 prefs.edit().putString("folder", uri.toString()).apply()
@@ -112,6 +121,7 @@ class MainActivity : Activity() {
     private fun open(uri: Uri) {
         save()
         video = uri
+        remember(uri)
         view.controllerShowTimeoutMs = 3000
         a = -1L
         b = -1L
@@ -202,10 +212,7 @@ class MainActivity : Activity() {
             }.onFailure { show("Boost not supported") }
         }
         tap(R.id.mark) { addMark() }
-        tap(R.id.folder) {
-            val saved = prefs.getString("folder", null)
-            if (saved == null) pickFolder() else showLibrary(Uri.parse(saved))
-        }
+        tap(R.id.folder) { libraryMenu() }
         tap(R.id.marks) { showMarks() }
         tap(R.id.more) {
             val extras = intArrayOf(R.id.skip, R.id.mark, R.id.marks, R.id.ab, R.id.prev, R.id.next, R.id.boost)
@@ -251,22 +258,141 @@ class MainActivity : Activity() {
         }.start()
     }
 
-    private fun listVideos(tree: Uri, all: List<Pair<String, Uri>>) {
+    private fun listVideos(tree: Uri?, all: List<Pair<String, Uri>>) {
         fun done(path: String) = prefs.getBoolean("done:${path.substringAfterLast('/')}", false)
         val shown = if (unwatchedOnly) all.filter { !done(it.first) } else all
         val labels = shown.map { (if (done(it.first)) "✓ " else "") + it.first }
-        AlertDialog.Builder(this)
-            .setTitle(if (shown.isEmpty()) "No videos to show" else "Library")
-            .setItems(labels.toTypedArray()) { _, n ->
-                queue = shown.map { it.second }
-                open(queue[n])
-            }
-            .setPositiveButton("Change folder") { _, _ -> pickFolder() }
+        val builder = AlertDialog.Builder(this)
+            .setTitle(if (shown.isEmpty()) "No videos to show" else if (tree == null) "All videos" else "Folder")
             .setNeutralButton(if (unwatchedOnly) "Show all" else "Unwatched only") { _, _ ->
                 unwatchedOnly = !unwatchedOnly
                 listVideos(tree, all)
             }
+        if (tree != null) builder.setPositiveButton("Change folder") { _, _ -> pickFolder() }
+        showList(builder, labels, { n -> play(shown, n) }) { n -> addToPlaylist(shown[n]) }
+    }
+
+    /** Tap picks an item; holding one runs the second action. */
+    private fun showList(builder: AlertDialog.Builder, labels: List<String>, pick: (Int) -> Unit, hold: (Int) -> Unit) {
+        val dialog = builder.setItems(labels.toTypedArray()) { _, n -> pick(n) }.show()
+        dialog.listView.setOnItemLongClickListener { _, _, n, _ ->
+            dialog.dismiss()
+            hold(n)
+            true
+        }
+    }
+
+    private fun play(list: List<Pair<String, Uri>>, n: Int) {
+        queue = list.map { it.second }
+        open(queue[n])
+    }
+
+    private fun libraryMenu() {
+        val items = arrayOf("Recent", "All videos", "Folder", "Playlists")
+        AlertDialog.Builder(this).setTitle("Library (hold a video to add to a playlist)")
+            .setItems(items) { _, n ->
+                when (n) {
+                    0 -> showRecent()
+                    1 -> allVideos()
+                    2 -> {
+                        val saved = prefs.getString("folder", null)
+                        if (saved == null) pickFolder() else showLibrary(Uri.parse(saved))
+                    }
+                    else -> showPlaylists()
+                }
+            }
             .show()
+    }
+
+    // Lists are stored as one "uri<TAB>name" line per video
+    private val lists by lazy { getSharedPreferences("lists", MODE_PRIVATE) }
+
+    private fun load(key: String) = lists.getString(key, "")!!.lines().filter { '\t' in it }
+        .map { it.substringAfter('\t') to Uri.parse(it.substringBefore('\t')) }
+
+    private fun store(key: String, items: List<Pair<String, Uri>>) =
+        lists.edit().putString(key, items.joinToString("\n") { "${it.second}\t${it.first}" }).apply()
+
+    private fun remember(uri: Uri) =
+        store("recent", (listOf(nameOf(uri) to uri) + load("recent").filter { it.second != uri }).take(20))
+
+    private fun showRecent() {
+        val recent = load("recent")
+        if (recent.isEmpty()) return show("Nothing played yet")
+        showList(AlertDialog.Builder(this).setTitle("Recent"), recent.map { it.first }, { n -> play(recent, n) }) { n ->
+            addToPlaylist(recent[n])
+        }
+    }
+
+    private fun playlistNames() = lists.all.keys.filter { it.startsWith("pl:") }.map { it.removePrefix("pl:") }.sorted()
+
+    private fun addToPlaylist(item: Pair<String, Uri>) {
+        val names = playlistNames()
+        fun add(name: String) {
+            store("pl:$name", load("pl:$name").filter { it.second != item.second } + item)
+            show("Added to $name")
+        }
+        AlertDialog.Builder(this).setTitle("Add to playlist")
+            .setItems(names.toTypedArray()) { _, n -> add(names[n]) }
+            .setPositiveButton("New playlist") { _, _ ->
+                val input = EditText(this).apply { hint = "Name" }
+                AlertDialog.Builder(this).setTitle("New playlist").setView(input)
+                    .setPositiveButton("Create") { _, _ ->
+                        val name = input.text.toString().trim()
+                        if (name.isNotEmpty()) add(name)
+                    }
+                    .setNegativeButton("Cancel", null).show()
+            }
+            .show()
+    }
+
+    private fun showPlaylists() {
+        val names = playlistNames()
+        if (names.isEmpty()) return show("Hold a video in a list to start a playlist")
+        AlertDialog.Builder(this).setTitle("Playlists")
+            .setItems(names.toTypedArray()) { _, n -> showPlaylist(names[n]) }
+            .show()
+    }
+
+    private fun showPlaylist(name: String) {
+        val items = load("pl:$name")
+        val builder = AlertDialog.Builder(this).setTitle("$name (hold to remove)")
+            .setPositiveButton("Delete playlist") { _, _ -> lists.edit().remove("pl:$name").apply() }
+        showList(builder, items.map { it.first }, { n -> play(items, n) }) { n ->
+            store("pl:$name", items.filterIndexed { i, _ -> i != n })
+            showPlaylist(name)
+        }
+    }
+
+    private val videoPermission
+        get() = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_VIDEO
+        else Manifest.permission.READ_EXTERNAL_STORAGE
+
+    private fun allVideos() {
+        if (checkSelfPermission(videoPermission) != PackageManager.PERMISSION_GRANTED)
+            return requestPermissions(arrayOf(videoPermission), ASK_VIDEOS)
+        show("Scanning…")
+        Thread {
+            val found = mutableListOf<Pair<String, Uri>>()
+            val table = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            val columns = arrayOf(MediaStore.Video.Media._ID, MediaStore.Video.Media.DISPLAY_NAME)
+            runCatching {
+                contentResolver.query(table, columns, null, null, null)?.use {
+                    while (it.moveToNext()) {
+                        val name = it.getString(1) ?: continue
+                        found.add(name to Uri.withAppendedPath(table, it.getString(0)))
+                    }
+                }
+            }
+            found.sortBy { f -> f.first.lowercase().replace(Regex("\\d+")) { it.value.padStart(8, '0') } }
+            runOnUiThread { if (!isFinishing) listVideos(null, found) }
+        }.start()
+    }
+
+    override fun onRequestPermissionsResult(request: Int, permissions: Array<out String>, results: IntArray) {
+        if (request != ASK_VIDEOS) return
+        if (results.firstOrNull() == PackageManager.PERMISSION_GRANTED) allVideos()
+        else show("Allow video access in phone Settings")
     }
 
     private val marks by lazy { getSharedPreferences("marks", MODE_PRIVATE) }
