@@ -2,6 +2,11 @@ package com.larry.vidplayer
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.AlertDialog
+import android.media.audiofx.LoudnessEnhancer
+import android.widget.Button
+import android.widget.EditText
+import androidx.media3.ui.AspectRatioFrameLayout
 import android.content.Intent
 import android.media.AudioManager
 import android.net.Uri
@@ -58,6 +63,7 @@ class MainActivity : Activity() {
         findViewById<View>(R.id.open).setOnClickListener { pick("video/*", PICK_VIDEO) }
         findViewById<View>(R.id.subs).setOnClickListener { pick("*/*", PICK_SUBS) }
         setUpGestures()
+        setUpTools()
 
         val start = state?.getString("video")?.let(Uri::parse) ?: intent.data
         if (start != null) open(start) else { view.controllerShowTimeoutMs = 0; view.showController() }
@@ -90,6 +96,9 @@ class MainActivity : Activity() {
         save()
         video = uri
         view.controllerShowTimeoutMs = 3000
+        a = -1L
+        b = -1L
+        findViewById<Button>(R.id.ab).text = "A-B"
         findViewById<TextView>(R.id.title).text = nameOf(uri)
         player.setMediaItem(MediaItem.fromUri(uri), prefs.getLong(nameOf(uri), 0L))
         player.prepare()
@@ -124,7 +133,98 @@ class MainActivity : Activity() {
         hint.postDelayed(hideHint, 1500)
     }
 
-    /** Tap: controls. Double tap: skip 10s or pause. Swipe: seek, brightness (left), volume (right). */
+    private var a = -1L
+    private var b = -1L
+    private var boost = 0
+    private var enhancer: LoudnessEnhancer? = null
+    private val loop = object : Runnable {
+        override fun run() {
+            if (a >= 0 && b > a && (player.currentPosition >= b || player.playbackState == Player.STATE_ENDED)) player.seekTo(a)
+            view.postDelayed(this, 100)
+        }
+    }
+
+    private fun tap(id: Int, action: (Button) -> Unit) =
+        findViewById<Button>(id).setOnClickListener { action(it as Button) }
+
+    private fun time(ms: Long) = "%d:%02d".format(ms / 60_000, ms / 1000 % 60)
+
+    private fun jump(by: Long) = player.seekTo((player.currentPosition + by).coerceAtLeast(0))
+
+    private fun setUpTools() {
+        // Keep the controls above the system navigation bar
+        findViewById<View>(R.id.bar).setOnApplyWindowInsetsListener { v, i ->
+            val p = (8 * resources.displayMetrics.density).toInt()
+            v.setPadding(p + i.systemWindowInsetLeft, p, p + i.systemWindowInsetRight, p + i.systemWindowInsetBottom)
+            i
+        }
+        tap(R.id.skip) { jump(85_000) }
+        tap(R.id.prev) { player.pause(); jump(-33) }
+        tap(R.id.next) { player.pause(); jump(33) }
+        tap(R.id.ab) {
+            val at = player.currentPosition
+            when {
+                a < 0 -> { a = at; it.text = "Set B" }
+                b < 0 && at > a -> { b = at; it.text = "Loop off" }
+                else -> { a = -1; b = -1; it.text = "A-B" }
+            }
+        }
+        tap(R.id.zoom) {
+            val fill = view.resizeMode != AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+            view.resizeMode = if (fill) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
+            show(if (fill) "Crop to fill" else "Fit")
+        }
+        tap(R.id.boost) {
+            boost = (boost + 1) % 3
+            runCatching {
+                val e = enhancer ?: LoudnessEnhancer(player.audioSessionId).also { n -> enhancer = n }
+                e.setTargetGain(boost * 600)
+                e.enabled = boost > 0
+                it.text = arrayOf("Boost", "Boost +", "Boost ++")[boost]
+            }.onFailure { show("Boost not supported") }
+        }
+        tap(R.id.mark) { addMark() }
+        tap(R.id.marks) { showMarks() }
+        view.post(loop)
+    }
+
+    private val marks by lazy { getSharedPreferences("marks", MODE_PRIVATE) }
+
+    private fun marksFor(key: String) = marks.getStringSet(key, emptySet())!!.toMutableSet()
+
+    private fun addMark() {
+        val key = nameOf(video ?: return show("Open a video first"))
+        val at = player.currentPosition
+        val input = EditText(this).apply { hint = "Label" }
+        AlertDialog.Builder(this).setTitle("Bookmark ${time(at)}").setView(input)
+            .setPositiveButton("Save") { _, _ ->
+                marks.edit().putStringSet(key, marksFor(key).apply { add("$at|${input.text}") }).apply()
+            }
+            .setNegativeButton("Cancel", null).show()
+    }
+
+    private fun showMarks() {
+        val key = nameOf(video ?: return show("Open a video first"))
+        val list = marksFor(key).sortedBy { it.substringBefore('|').toLong() }
+        if (list.isEmpty()) return show("No bookmarks yet")
+        val labels = list.map { "${time(it.substringBefore('|').toLong())}  ${it.substringAfter('|')}" }
+        val dialog = AlertDialog.Builder(this).setTitle("Bookmarks (hold to delete)")
+            .setItems(labels.toTypedArray()) { _, n -> player.seekTo(list[n].substringBefore('|').toLong()) }
+            .show()
+        dialog.listView.setOnItemLongClickListener { _, _, n, _ ->
+            marks.edit().putStringSet(key, marksFor(key).apply { remove(list[n]) }).apply()
+            dialog.dismiss()
+            show("Deleted")
+            val done = event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL
+            if (done && fast) {
+                fast = false
+                player.setPlaybackSpeed(1f)
+            }
+            true
+        }
+    }
+
+    /** Hold: 2x. Tap: controls. Double tap: skip 5s or pause. Swipe: seek, brightness (left), volume (right). */
     @SuppressLint("ClickableViewAccessibility")
     private fun setUpGestures() {
         val audio = getSystemService(AUDIO_SERVICE) as AudioManager
@@ -132,6 +232,7 @@ class MainActivity : Activity() {
         var startPos = 0L
         var startLevel = 0f
         var target = 0L
+        var fast = false
 
         val detector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onDown(e: MotionEvent): Boolean {
@@ -144,11 +245,18 @@ class MainActivity : Activity() {
                 return true
             }
 
+            override fun onLongPress(e: MotionEvent) {
+                if (!player.isPlaying) return
+                fast = true
+                player.setPlaybackSpeed(2f)
+                show("2x speed")
+            }
+
             override fun onDoubleTap(e: MotionEvent): Boolean {
                 val x = e.x / view.width
                 when {
-                    x < 0.4f -> { player.seekTo((player.currentPosition - 10_000).coerceAtLeast(0)); show("-10s") }
-                    x > 0.6f -> { player.seekTo(player.currentPosition + 10_000); show("+10s") }
+                    x < 0.4f -> { player.seekTo((player.currentPosition - 5_000).coerceAtLeast(0)); show("-5s") }
+                    x > 0.6f -> { player.seekTo(player.currentPosition + 5_000); show("+5s") }
                     player.isPlaying -> player.pause()
                     else -> player.play()
                 }
@@ -213,6 +321,8 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        view.removeCallbacks(loop)
+        enhancer?.release()
         player.release()
         super.onDestroy()
     }

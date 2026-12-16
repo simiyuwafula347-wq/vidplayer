@@ -1,5 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application
+        android:icon="@drawable/icon"
         android:label="VidPlayer"
         android:theme="@style/AppTheme">
         <activity

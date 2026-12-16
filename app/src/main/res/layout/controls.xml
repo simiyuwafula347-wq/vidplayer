@@ -4,6 +4,7 @@
     android:layout_height="match_parent">
 
     <LinearLayout
+        android:id="@+id/bar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom"
@@ -43,6 +44,24 @@
             android:paddingHorizontal="8dp"
             android:singleLine="true"
             android:textColor="#FFFFFF" />
+
+        <HorizontalScrollView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:scrollbars="none">
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content">
+                <Button android:id="@+id/skip" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="+85s" />
+                <Button android:id="@+id/mark" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Mark" />
+                <Button android:id="@+id/marks" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Marks" />
+                <Button android:id="@+id/ab" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="A-B" />
+                <Button android:id="@+id/prev" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="◀ Frame" />
+                <Button android:id="@+id/next" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Frame ▶" />
+                <Button android:id="@+id/boost" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Boost" />
+                <Button android:id="@+id/zoom" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Zoom" />
+            </LinearLayout>
+        </HorizontalScrollView>
 
         <LinearLayout
             android:layout_width="match_parent"
