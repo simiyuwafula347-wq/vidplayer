@@ -11,6 +11,7 @@ import android.content.Intent
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Bundle
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.view.GestureDetector
 import android.view.MotionEvent
@@ -29,6 +30,7 @@ import kotlin.math.roundToInt
 
 private const val PICK_VIDEO = 1
 private const val PICK_SUBS = 2
+private const val PICK_FOLDER = 3
 
 @SuppressLint("UnsafeOptInUsageError")
 class MainActivity : Activity() {
@@ -57,6 +59,13 @@ class MainActivity : Activity() {
             override fun onPlayerError(error: PlaybackException) =
                 show("Can't play this: ${error.errorCodeName}")
         })
+        player.addListener(object : Player.Listener {
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state != Player.STATE_ENDED || a >= 0) return
+                val i = queue.indexOf(video)
+                if (i >= 0 && i + 1 < queue.size) open(queue[i + 1])
+            }
+        })
         view.player = player
         view.controllerShowTimeoutMs = 3000
 
@@ -80,7 +89,15 @@ class MainActivity : Activity() {
     override fun onActivityResult(request: Int, result: Int, data: Intent?) {
         val uri = data?.data ?: return
         if (result != RESULT_OK) return
-        if (request == PICK_VIDEO) open(uri) else addSubtitles(uri)
+        when (request) {
+            PICK_VIDEO -> open(uri)
+            PICK_FOLDER -> {
+                runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                prefs.edit().putString("folder", uri.toString()).apply()
+                showLibrary(uri)
+            }
+            else -> addSubtitles(uri)
+        }
     }
 
     private fun nameOf(uri: Uri): String {
@@ -123,6 +140,7 @@ class MainActivity : Activity() {
         val length = player.duration
         if (length == C.TIME_UNSET) return
         val at = player.currentPosition
+        if (at > length - 10_000) prefs.edit().putBoolean("done:${nameOf(uri)}", true).apply()
         prefs.edit().putLong(nameOf(uri), if (at > length - 10_000) 0L else at).apply()
     }
 
@@ -184,8 +202,65 @@ class MainActivity : Activity() {
             }.onFailure { show("Boost not supported") }
         }
         tap(R.id.mark) { addMark() }
+        tap(R.id.folder) {
+            val saved = prefs.getString("folder", null)
+            if (saved == null) pickFolder() else showLibrary(Uri.parse(saved))
+        }
         tap(R.id.marks) { showMarks() }
         view.post(loop)
+    }
+
+    private var queue = listOf<Uri>()
+    private var unwatchedOnly = false
+
+    private fun pickFolder() = startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), PICK_FOLDER)
+
+    /** Collects (path, uri) for every video in the folder and its subfolders. */
+    private fun scan(tree: Uri, id: String, path: String, out: MutableList<Pair<String, Uri>>) {
+        val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, id)
+        val columns = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE
+        )
+        contentResolver.query(children, columns, null, null, null)?.use {
+            while (it.moveToNext()) {
+                val child = it.getString(0)
+                val name = it.getString(1)
+                val mime = it.getString(2)
+                if (mime == DocumentsContract.Document.MIME_TYPE_DIR) scan(tree, child, "$path$name/", out)
+                else if (mime.startsWith("video/")) out.add("$path$name" to DocumentsContract.buildDocumentUriUsingTree(tree, child))
+            }
+        }
+    }
+
+    private fun showLibrary(tree: Uri) {
+        show("Scanning…")
+        Thread {
+            val found = mutableListOf<Pair<String, Uri>>()
+            runCatching { scan(tree, DocumentsContract.getTreeDocumentId(tree), "", found) }
+            // Pad numbers so episode 2 sorts before episode 10
+            found.sortBy { f -> f.first.lowercase().replace(Regex("\\d+")) { it.value.padStart(8, '0') } }
+            runOnUiThread { if (!isFinishing) listVideos(tree, found) }
+        }.start()
+    }
+
+    private fun listVideos(tree: Uri, all: List<Pair<String, Uri>>) {
+        fun done(path: String) = prefs.getBoolean("done:${path.substringAfterLast('/')}", false)
+        val shown = if (unwatchedOnly) all.filter { !done(it.first) } else all
+        val labels = shown.map { (if (done(it.first)) "✓ " else "") + it.first }
+        AlertDialog.Builder(this)
+            .setTitle(if (shown.isEmpty()) "No videos to show" else "Library")
+            .setItems(labels.toTypedArray()) { _, n ->
+                queue = shown.map { it.second }
+                open(queue[n])
+            }
+            .setPositiveButton("Change folder") { _, _ -> pickFolder() }
+            .setNeutralButton(if (unwatchedOnly) "Show all" else "Unwatched only") { _, _ ->
+                unwatchedOnly = !unwatchedOnly
+                listVideos(tree, all)
+            }
+            .show()
     }
 
     private val marks by lazy { getSharedPreferences("marks", MODE_PRIVATE) }
