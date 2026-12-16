@@ -207,6 +207,12 @@ class MainActivity : Activity() {
             if (saved == null) pickFolder() else showLibrary(Uri.parse(saved))
         }
         tap(R.id.marks) { showMarks() }
+        tap(R.id.more) {
+            val extras = intArrayOf(R.id.skip, R.id.mark, R.id.marks, R.id.ab, R.id.prev, R.id.next, R.id.boost)
+            val opening = findViewById<View>(R.id.skip).visibility != View.VISIBLE
+            extras.forEach { id -> findViewById<View>(id).visibility = if (opening) View.VISIBLE else View.GONE }
+            it.text = if (opening) "Less" else "More"
+        }
         view.post(loop)
     }
 
@@ -382,6 +388,19 @@ class MainActivity : Activity() {
             }
             true
         }
+    }
+
+    /** Full screen: hide the status and navigation bars. A swipe from the edge shows them briefly. */
+    @Suppress("DEPRECATION")
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) return
+        window.decorView.systemUiVisibility = (View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+            or View.SYSTEM_UI_FLAG_FULLSCREEN
+            or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+            or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+            or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+            or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION)
     }
 
     override fun onSaveInstanceState(out: Bundle) {
