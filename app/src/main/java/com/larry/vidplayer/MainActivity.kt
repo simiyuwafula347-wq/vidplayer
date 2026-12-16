@@ -215,11 +215,6 @@ class MainActivity : Activity() {
             marks.edit().putStringSet(key, marksFor(key).apply { remove(list[n]) }).apply()
             dialog.dismiss()
             show("Deleted")
-            val done = event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL
-            if (done && fast) {
-                fast = false
-                player.setPlaybackSpeed(1f)
-            }
             true
         }
     }
@@ -305,6 +300,11 @@ class MainActivity : Activity() {
         view.setOnTouchListener { _, event ->
             detector.onTouchEvent(event)
             if (event.actionMasked == MotionEvent.ACTION_UP && mode == 1) player.seekTo(target)
+            val done = event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL
+            if (done && fast) {
+                fast = false
+                player.setPlaybackSpeed(1f)
+            }
             true
         }
     }
