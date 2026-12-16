@@ -60,7 +60,7 @@ class MainActivity : Activity() {
         setUpGestures()
 
         val start = state?.getString("video")?.let(Uri::parse) ?: intent.data
-        if (start != null) open(start)
+        if (start != null) open(start) else { view.controllerShowTimeoutMs = 0; view.showController() }
     }
 
     private fun pick(type: String, request: Int) {
@@ -89,6 +89,7 @@ class MainActivity : Activity() {
     private fun open(uri: Uri) {
         save()
         video = uri
+        view.controllerShowTimeoutMs = 3000
         findViewById<TextView>(R.id.title).text = nameOf(uri)
         player.setMediaItem(MediaItem.fromUri(uri), prefs.getLong(nameOf(uri), 0L))
         player.prepare()
