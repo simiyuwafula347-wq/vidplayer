@@ -45,35 +45,34 @@
             android:singleLine="true"
             android:textColor="#FFFFFF" />
 
-        <HorizontalScrollView
+        <LinearLayout
+            android:id="@+id/frames"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:scrollbars="none">
-            <LinearLayout
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content">
-                <Button android:id="@+id/folder" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Library" />
-                <Button android:id="@+id/zoom" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Zoom" />
-                <Button android:id="@+id/more" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="More" />
-                <Button android:id="@+id/skip" android:visibility="gone" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="+85s" />
-                <Button android:id="@+id/mark" android:visibility="gone" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Mark" />
-                <Button android:id="@+id/marks" android:visibility="gone" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Marks" />
-                <Button android:id="@+id/ab" android:visibility="gone" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="A-B" />
-                <Button android:id="@+id/prev" android:visibility="gone" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="◀ Frame" />
-                <Button android:id="@+id/next" android:visibility="gone" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Frame ▶" />
-                <Button android:id="@+id/boost" android:visibility="gone" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Boost" />
-            </LinearLayout>
-        </HorizontalScrollView>
+            android:gravity="center"
+            android:visibility="gone">
+            <Button android:id="@+id/prev" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="◀ Frame" />
+            <Button android:id="@+id/next" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Frame ▶" />
+        </LinearLayout>
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:gravity="center">
-            <Button android:id="@+id/open" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Open" />
-            <Button android:id="@+id/previousVideo" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Prev" />
-            <ImageButton android:id="@id/exo_play_pause" android:layout_width="64dp" android:layout_height="64dp" android:background="?android:attr/selectableItemBackgroundBorderless" android:scaleType="fitCenter" android:tint="@color/accent" android:contentDescription="Play or pause" />
-            <Button android:id="@+id/nextVideo" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Next" />
-            <Button android:id="@+id/subs" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Subs" />
+            android:gravity="center_vertical">
+            <ImageButton android:id="@+id/previousVideo" style="@style/Icon" android:src="@drawable/ic_prev" android:contentDescription="Previous video" />
+            <ImageButton android:id="@id/exo_play_pause" android:layout_width="48dp" android:layout_height="48dp" android:background="?android:attr/selectableItemBackgroundBorderless" android:scaleType="fitCenter" android:tint="@color/accent" android:contentDescription="Play or pause" />
+            <ImageButton android:id="@+id/nextVideo" style="@style/Icon" android:src="@drawable/ic_next" android:contentDescription="Next video" />
+            <View android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1" />
+            <ImageButton android:id="@+id/folder" style="@style/Icon" android:src="@drawable/ic_library" android:contentDescription="Library" />
+            <ImageButton android:id="@+id/subs" style="@style/Icon" android:src="@drawable/ic_subs" android:contentDescription="Subtitles" />
+            <ImageButton android:id="@+id/zoom" style="@style/Icon" android:src="@drawable/ic_zoom" android:contentDescription="Zoom" />
+            <ImageButton android:id="@+id/more" style="@style/Icon" android:src="@drawable/ic_more" android:contentDescription="More" />
+            <!-- Pressed from the More menu -->
+            <Button android:id="@+id/skip" android:visibility="gone" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="+85s" />
+            <Button android:id="@+id/mark" android:visibility="gone" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Mark" />
+            <Button android:id="@+id/marks" android:visibility="gone" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Marks" />
+            <Button android:id="@+id/ab" android:visibility="gone" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="A-B" />
+            <Button android:id="@+id/boost" android:visibility="gone" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Boost" />
         </LinearLayout>
     </LinearLayout>
 </FrameLayout>

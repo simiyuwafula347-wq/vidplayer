@@ -83,7 +83,6 @@ class MainActivity : Activity() {
         view.player = player
         view.controllerShowTimeoutMs = 3000
 
-        findViewById<View>(R.id.open).setOnClickListener { pick("video/*", PICK_VIDEO) }
         findViewById<View>(R.id.subs).setOnClickListener { pick("*/*", PICK_SUBS) }
         setUpGestures()
         setUpTools()
@@ -131,7 +130,7 @@ class MainActivity : Activity() {
         save()
         video = uri
         remember(uri)
-        view.controllerShowTimeoutMs = 3000
+        view.controllerShowTimeoutMs = if (findViewById<View>(R.id.frames).visibility == View.VISIBLE) 0 else 3000
         a = -1L
         b = -1L
         findViewById<Button>(R.id.ab).text = "A-B"
@@ -184,6 +183,28 @@ class MainActivity : Activity() {
     private fun tap(id: Int, action: (Button) -> Unit) =
         findViewById<Button>(id).setOnClickListener { action(it as Button) }
 
+    private fun icon(id: Int, action: () -> Unit) =
+        findViewById<View>(id).setOnClickListener { action() }
+
+    /** The extra tools. Each entry presses its hidden button, which also holds its current label. */
+    private fun moreMenu() {
+        val tools = intArrayOf(R.id.skip, R.id.mark, R.id.marks, R.id.ab, R.id.boost).map { findViewById<Button>(it) }
+        val frames = findViewById<View>(R.id.frames)
+        val showing = frames.visibility == View.VISIBLE
+        val labels = tools.map { it.text.toString() } + if (showing) "Hide frame step" else "Frame step"
+        AlertDialog.Builder(this)
+            .setItems(labels.toTypedArray()) { _, n ->
+                if (n < tools.size) tools[n].performClick()
+                else {
+                    frames.visibility = if (showing) View.GONE else View.VISIBLE
+                    // Stay on screen while stepping through frames
+                    view.controllerShowTimeoutMs = if (showing) 3000 else 0
+                    view.showController()
+                }
+            }
+            .show()
+    }
+
     private fun time(ms: Long) = "%d:%02d".format(ms / 60_000, ms / 1000 % 60)
 
     private fun jump(by: Long) = player.seekTo((player.currentPosition + by).coerceAtLeast(0))
@@ -206,7 +227,7 @@ class MainActivity : Activity() {
                 else -> { a = -1; b = -1; it.text = "A-B" }
             }
         }
-        tap(R.id.zoom) {
+        icon(R.id.zoom) {
             val fill = view.resizeMode != AspectRatioFrameLayout.RESIZE_MODE_ZOOM
             view.resizeMode = if (fill) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
             show(if (fill) "Crop to fill" else "Fit")
@@ -221,16 +242,11 @@ class MainActivity : Activity() {
             }.onFailure { show("Boost not supported") }
         }
         tap(R.id.mark) { addMark() }
-        tap(R.id.folder) { libraryMenu() }
+        icon(R.id.folder) { libraryMenu() }
         tap(R.id.marks) { showMarks() }
-        tap(R.id.previousVideo) { step(-1) }
-        tap(R.id.nextVideo) { step(1) }
-        tap(R.id.more) {
-            val extras = intArrayOf(R.id.skip, R.id.mark, R.id.marks, R.id.ab, R.id.prev, R.id.next, R.id.boost)
-            val opening = findViewById<View>(R.id.skip).visibility != View.VISIBLE
-            extras.forEach { id -> findViewById<View>(id).visibility = if (opening) View.VISIBLE else View.GONE }
-            it.text = if (opening) "Less" else "More"
-        }
+        icon(R.id.previousVideo) { step(-1) }
+        icon(R.id.nextVideo) { step(1) }
+        icon(R.id.more) { moreMenu() }
         view.post(loop)
     }
 
@@ -359,7 +375,7 @@ class MainActivity : Activity() {
     }
 
     private fun libraryMenu() {
-        val items = arrayOf("Recent", "All videos", "Folders", "Search", "Pick a folder", "Playlists")
+        val items = arrayOf("Recent", "All videos", "Folders", "Search", "Pick a folder", "Playlists", "Open file")
         AlertDialog.Builder(this).setTitle("Library (hold a video to add to a playlist)")
             .setItems(items) { _, n ->
                 when (n) {
@@ -371,7 +387,8 @@ class MainActivity : Activity() {
                         val saved = prefs.getString("folder", null)
                         if (saved == null) pickFolder() else showLibrary(Uri.parse(saved))
                     }
-                    else -> showPlaylists()
+                    5 -> showPlaylists()
+                    else -> pick("video/*", PICK_VIDEO)
                 }
             }
             .show()
