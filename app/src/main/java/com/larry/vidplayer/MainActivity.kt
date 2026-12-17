@@ -258,17 +258,21 @@ class MainActivity : Activity() {
         }.start()
     }
 
-    private fun listVideos(tree: Uri?, all: List<Pair<String, Uri>>) {
+    private fun listVideos(tree: Uri?, all: List<Pair<String, Uri>>, title: String = if (tree == null) "All videos" else "Folder") {
         fun done(path: String) = prefs.getBoolean("done:${path.substringAfterLast('/')}", false)
         val shown = if (unwatchedOnly) all.filter { !done(it.first) } else all
         val labels = shown.map { (if (done(it.first)) "✓ " else "") + it.first }
         val builder = AlertDialog.Builder(this)
-            .setTitle(if (shown.isEmpty()) "No videos to show" else if (tree == null) "All videos" else "Folder")
+            .setTitle(if (shown.isEmpty()) "No videos to show" else title)
             .setNeutralButton(if (unwatchedOnly) "Show all" else "Unwatched only") { _, _ ->
                 unwatchedOnly = !unwatchedOnly
-                listVideos(tree, all)
+                listVideos(tree, all, title)
             }
         if (tree != null) builder.setPositiveButton("Change folder") { _, _ -> pickFolder() }
+        else if (title == "All videos") builder.setPositiveButton(if (newestFirst) "Sort by name" else "Newest first") { _, _ ->
+            newestFirst = !newestFirst
+            allVideos()
+        }
         showList(builder, labels, { n -> play(shown, n) }) { n -> addToPlaylist(shown[n]) }
     }
 
@@ -288,13 +292,15 @@ class MainActivity : Activity() {
     }
 
     private fun libraryMenu() {
-        val items = arrayOf("Recent", "All videos", "Folder", "Playlists")
+        val items = arrayOf("Recent", "All videos", "Folders", "Search", "Pick a folder", "Playlists")
         AlertDialog.Builder(this).setTitle("Library (hold a video to add to a playlist)")
             .setItems(items) { _, n ->
                 when (n) {
                     0 -> showRecent()
                     1 -> allVideos()
-                    2 -> {
+                    2 -> showFolders()
+                    3 -> search()
+                    4 -> {
                         val saved = prefs.getString("folder", null)
                         if (saved == null) pickFolder() else showLibrary(Uri.parse(saved))
                     }
@@ -368,30 +374,79 @@ class MainActivity : Activity() {
         get() = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_VIDEO
         else Manifest.permission.READ_EXTERNAL_STORAGE
 
-    private fun allVideos() {
-        if (checkSelfPermission(videoPermission) != PackageManager.PERMISSION_GRANTED)
+    private var newestFirst = false
+    private var afterPermission: () -> Unit = {}
+
+    private class Found(val name: String, val uri: Uri, val folder: String, val added: Long)
+
+    private fun byName(name: String) = name.lowercase().replace(Regex("\\d+")) { it.value.padStart(8, '0') }
+
+    /** Asks for access if needed, reads the phone's video index off the main thread, then calls done. */
+    private fun scan(done: (List<Found>) -> Unit) {
+        if (checkSelfPermission(videoPermission) != PackageManager.PERMISSION_GRANTED) {
+            afterPermission = { scan(done) }
             return requestPermissions(arrayOf(videoPermission), ASK_VIDEOS)
+        }
         show("Scanning…")
         Thread {
-            val found = mutableListOf<Pair<String, Uri>>()
+            val found = mutableListOf<Found>()
             val table = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-            val columns = arrayOf(MediaStore.Video.Media._ID, MediaStore.Video.Media.DISPLAY_NAME)
+            val columns = arrayOf(
+                MediaStore.Video.Media._ID,
+                MediaStore.Video.Media.DISPLAY_NAME,
+                MediaStore.Video.Media.BUCKET_DISPLAY_NAME,
+                MediaStore.Video.Media.DATE_ADDED
+            )
             runCatching {
                 contentResolver.query(table, columns, null, null, null)?.use {
                     while (it.moveToNext()) {
                         val name = it.getString(1) ?: continue
-                        found.add(name to Uri.withAppendedPath(table, it.getString(0)))
+                        val uri = Uri.withAppendedPath(table, it.getString(0))
+                        found.add(Found(name, uri, it.getString(2) ?: "Phone storage", it.getLong(3)))
                     }
                 }
             }
-            found.sortBy { f -> f.first.lowercase().replace(Regex("\\d+")) { it.value.padStart(8, '0') } }
-            runOnUiThread { if (!isFinishing) listVideos(null, found) }
+            found.sortBy { byName(it.name) }
+            runOnUiThread { if (!isFinishing) done(found) }
         }.start()
+    }
+
+    private fun allVideos(): Unit = scan { found ->
+        val list = if (newestFirst) found.sortedByDescending { it.added } else found
+        listVideos(null, list.map { it.name to it.uri })
+    }
+
+    private fun showFolders(): Unit = scan { found ->
+        val folders = found.groupBy { it.folder }.toList().sortedBy { it.first.lowercase() }
+        val labels = folders.map { "${it.first} (${it.second.size})" }.toTypedArray()
+        AlertDialog.Builder(this).setTitle(if (folders.isEmpty()) "No videos to show" else "Folders")
+            .setItems(labels) { _, n ->
+                val (folder, videos) = folders[n]
+                listVideos(null, videos.map { it.name to it.uri }, folder)
+            }
+            .show()
+    }
+
+    private fun search() {
+        val input = EditText(this).apply {
+            hint = "Part of the name"
+            isSingleLine = true
+        }
+        AlertDialog.Builder(this).setTitle("Search videos").setView(input)
+            .setPositiveButton("Search") { _, _ ->
+                val words = input.text.toString().trim().lowercase().split(' ')
+                scan { found ->
+                    val hits = found.filter { f -> words.all { it in f.name.lowercase().replace('_', ' ') } }
+                    listVideos(null, hits.map { it.name to it.uri }, "Results")
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     override fun onRequestPermissionsResult(request: Int, permissions: Array<out String>, results: IntArray) {
         if (request != ASK_VIDEOS) return
-        if (results.firstOrNull() == PackageManager.PERMISSION_GRANTED) allVideos()
+        if (results.firstOrNull() == PackageManager.PERMISSION_GRANTED) afterPermission()
         else show("Allow video access in phone Settings")
     }
 
