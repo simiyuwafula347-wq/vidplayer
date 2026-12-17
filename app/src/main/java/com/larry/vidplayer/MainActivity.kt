@@ -3,6 +3,15 @@ package com.larry.vidplayer
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
+import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
+import android.util.LruCache
+import android.util.Size
+import android.view.ViewGroup
+import android.widget.BaseAdapter
+import android.widget.ImageView
+import android.widget.LinearLayout
+import java.util.concurrent.Executors
 import android.media.audiofx.LoudnessEnhancer
 import android.widget.Button
 import android.widget.EditText
@@ -214,6 +223,8 @@ class MainActivity : Activity() {
         tap(R.id.mark) { addMark() }
         tap(R.id.folder) { libraryMenu() }
         tap(R.id.marks) { showMarks() }
+        tap(R.id.previousVideo) { step(-1) }
+        tap(R.id.nextVideo) { step(1) }
         tap(R.id.more) {
             val extras = intArrayOf(R.id.skip, R.id.mark, R.id.marks, R.id.ab, R.id.prev, R.id.next, R.id.boost)
             val opening = findViewById<View>(R.id.skip).visibility != View.VISIBLE
@@ -273,16 +284,72 @@ class MainActivity : Activity() {
             newestFirst = !newestFirst
             allVideos()
         }
-        showList(builder, labels, { n -> play(shown, n) }) { n -> addToPlaylist(shown[n]) }
+        showList(builder, labels, shown.map { it.second }, { n -> play(shown, n) }) { n -> addToPlaylist(shown[n]) }
     }
 
     /** Tap picks an item; holding one runs the second action. */
-    private fun showList(builder: AlertDialog.Builder, labels: List<String>, pick: (Int) -> Unit, hold: (Int) -> Unit) {
-        val dialog = builder.setItems(labels.toTypedArray()) { _, n -> pick(n) }.show()
+    private fun showList(builder: AlertDialog.Builder, labels: List<String>, uris: List<Uri>, pick: (Int) -> Unit, hold: (Int) -> Unit) {
+        val dialog = builder.setAdapter(Rows(builder.context, labels, uris)) { _, n -> pick(n) }.show()
         dialog.listView.setOnItemLongClickListener { _, _, n, _ ->
             dialog.dismiss()
             hold(n)
             true
+        }
+    }
+
+    /** Moves through the list the current video was played from. */
+    private fun step(by: Int) {
+        val i = queue.indexOf(video)
+        if (i < 0) return show("Play a video from Library first")
+        val to = queue.getOrNull(i + by) ?: return show(if (by > 0) "Last video" else "First video")
+        open(to)
+    }
+
+    private val thumbs = object : LruCache<Uri, Bitmap>(8 * 1024 * 1024) {
+        override fun sizeOf(key: Uri, value: Bitmap) = value.byteCount
+    }
+    private val loader = Executors.newFixedThreadPool(2)
+
+    private fun thumbnail(uri: Uri): Bitmap? {
+        if (Build.VERSION.SDK_INT >= 29 && uri.authority == MediaStore.AUTHORITY)
+            runCatching { return contentResolver.loadThumbnail(uri, Size(320, 180), null) }
+        val reader = MediaMetadataRetriever()
+        return runCatching {
+            reader.setDataSource(this, uri)
+            reader.getFrameAtTime(1_000_000)?.let { Bitmap.createScaledBitmap(it, 320, maxOf(1, 320 * it.height / it.width), true) }
+        }.getOrNull().also { runCatching { reader.release() } }
+    }
+
+    /** List rows with a picture; pictures load in the background and are cached. */
+    private inner class Rows(val themed: android.content.Context, val labels: List<String>, val uris: List<Uri>) : BaseAdapter() {
+        private fun dp(n: Int) = (n * themed.resources.displayMetrics.density).roundToInt()
+        override fun getCount() = labels.size
+        override fun getItem(position: Int) = labels[position]
+        override fun getItemId(position: Int) = position.toLong()
+
+        override fun getView(position: Int, old: View?, parent: ViewGroup): View {
+            val row = old as? LinearLayout ?: LinearLayout(themed).apply {
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                setPadding(dp(16), dp(6), dp(16), dp(6))
+                addView(ImageView(themed).apply { scaleType = ImageView.ScaleType.CENTER_CROP }, dp(96), dp(54))
+                addView(TextView(themed).apply {
+                    maxLines = 3
+                    textSize = 15f
+                    setPadding(dp(12), 0, 0, 0)
+                })
+            }
+            val picture = row.getChildAt(0) as ImageView
+            (row.getChildAt(1) as TextView).text = labels[position]
+            val uri = uris[position]
+            picture.tag = uri
+            picture.setImageBitmap(thumbs.get(uri))
+            if (thumbs.get(uri) == null) loader.execute {
+                if (picture.tag != uri) return@execute
+                val image = thumbnail(uri) ?: return@execute
+                thumbs.put(uri, image)
+                runOnUiThread { if (picture.tag == uri) picture.setImageBitmap(image) }
+            }
+            return row
         }
     }
 
@@ -325,7 +392,7 @@ class MainActivity : Activity() {
     private fun showRecent() {
         val recent = load("recent")
         if (recent.isEmpty()) return show("Nothing played yet")
-        showList(AlertDialog.Builder(this).setTitle("Recent"), recent.map { it.first }, { n -> play(recent, n) }) { n ->
+        showList(AlertDialog.Builder(this).setTitle("Recent"), recent.map { it.first }, recent.map { it.second }, { n -> play(recent, n) }) { n ->
             addToPlaylist(recent[n])
         }
     }
@@ -364,7 +431,7 @@ class MainActivity : Activity() {
         val items = load("pl:$name")
         val builder = AlertDialog.Builder(this).setTitle("$name (hold to remove)")
             .setPositiveButton("Delete playlist") { _, _ -> lists.edit().remove("pl:$name").apply() }
-        showList(builder, items.map { it.first }, { n -> play(items, n) }) { n ->
+        showList(builder, items.map { it.first }, items.map { it.second }, { n -> play(items, n) }) { n ->
             store("pl:$name", items.filterIndexed { i, _ -> i != n })
             showPlaylist(name)
         }

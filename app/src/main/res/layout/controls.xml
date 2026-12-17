@@ -70,7 +70,9 @@
             android:layout_height="wrap_content"
             android:gravity="center">
             <Button android:id="@+id/open" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Open" />
+            <Button android:id="@+id/previousVideo" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Prev" />
             <ImageButton android:id="@id/exo_play_pause" android:layout_width="64dp" android:layout_height="64dp" android:background="?android:attr/selectableItemBackgroundBorderless" android:scaleType="fitCenter" android:tint="@color/accent" android:contentDescription="Play or pause" />
+            <Button android:id="@+id/nextVideo" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Next" />
             <Button android:id="@+id/subs" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Subs" />
         </LinearLayout>
     </LinearLayout>
